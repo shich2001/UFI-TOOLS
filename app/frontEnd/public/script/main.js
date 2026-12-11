@@ -640,13 +640,13 @@ function main_func() {
         return /^\d{7,15}$/.test(digits) && !/^0+$/.test(digits) ? digits : ''
     }
 
-    function smsReceiverLabel(message, slots) {
+    function smsReceiverSlot(message, slots) {
         if (message.tag != '0' && message.tag != '1') return ''
         const number = normalizeSimNumber(message.local_number)
         const sim1 = number && number === normalizeSimNumber(slots?.sim_number_0)
         const sim2 = number && number === normalizeSimNumber(slots?.sim_number_1)
-        const name = sim1 !== sim2 ? t(sim1 ? 'f50_sim1' : 'f50_sim2') : t('sms_sim_unknown')
-        return t('sms_received_on') + ' · ' + name + (number ? ' (••••' + number.slice(-4) + ')' : '')
+        if (sim1 === sim2) return 'unknown'
+        return sim1 ? '1' : '2'
     }
 
     let getSms = async () => {
@@ -663,7 +663,7 @@ function main_func() {
             ])
             if (!Array.isArray(res?.messages)) throw new Error(res?.error || '')
             return isF50Pro ? res.messages.map(message => ({
-                ...message, receiverLabel: smsReceiverLabel(message, slots)
+                ...message, receiverSlot: smsReceiverSlot(message, slots)
             })) : res.messages
         } catch {
             createToast(t('client_mgmt_fetch_error'), 'red')
@@ -802,7 +802,7 @@ function main_func() {
         }
         if (res && (res.length > 0)) {
             //防止重复渲染
-            const ids = JSON.stringify(res.map(item => [item.id, item.tag, item.receiverLabel]))
+            const ids = JSON.stringify(res.map(item => [item.id, item.tag, item.receiverSlot]))
             if (ids === lastRequestSmsIds) return
             lastRequestSmsIds = ids
             const dateStrArr = [t('year'), t('month'), '&nbsp;', ':', ':', '']
@@ -829,6 +829,9 @@ function main_func() {
                 date = date.map((item, index) => {
                     return item + dateStrArr[index]
                 }).join('')
+                const receiverBadge = isF50Pro && item.receiverSlot
+                    ? `<span class="sms-receiver" data-slot="${item.receiverSlot}">${escapeHtml(t('sms_sim_' + item.receiverSlot))}</span>`
+                    : ''
                 const contentEl = document.createElement('p')
                 contentEl.innerText = escapeHtml(decodeBase64(item.content))
                 return `<li class="sms-item" data-sms-id="${item.id}" data-sms-phone="${item.number}" data-sms-content="${item.content}" style="${item.tag == '3' ? 'background-color:#ffc0cb1f;margin-right:15px' : item.tag != '2' ? 'background-color:#0880001f;margin-left:15px' : 'background-color:#ffc0cb1f;margin-right:15px'}">
@@ -840,8 +843,7 @@ function main_func() {
                                             <span id="message${item.id}" style="color: red;position: absolute;width: 100px;top: 2px;right: 30px;background: var(--dark-tag-color-active);display: none;text-align: center;padding: 4px;border-radius: 8px;backdrop-filter: blur(var(--blur-rate));">确定要删除吗？</span>
                                             <svg fill="var(--dark-text-color)" stroke="currentColor"  xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" t="1742373390977" class="icon" viewBox="0 0 1024 1024" version="1.1" p-id="2837" width="16" height="16"><path d="M848 144H608V96a48 48 0 0 0-48-48h-96a48 48 0 0 0-48 48v48H176a48 48 0 0 0-48 48v48h768v-48a48 48 0 0 0-48-48zM176 928a48 48 0 0 0 48 48h576a48 48 0 0 0 48-48V288H176v640z m480-496a48 48 0 1 1 96 0v400a48 48 0 1 1-96 0V432z m-192 0a48 48 0 1 1 96 0v400a48 48 0 1 1-96 0V432z m-192 0a48 48 0 1 1 96 0v400a48 48 0 1 1-96 0V432z" p-id="2838"/></svg>
                                         </div>
-                                        <p style="color:#adadad;font-size:16px;margin:4px 0">${item.number}${item.tag == '3' ? ` <span style="font-size:.7rem;color:red">(${t("toast_sms_send_failed")})</span>` : ""}</p>
-                                        ${item.receiverLabel ? `<p class="sms-receiver">${escapeHtml(item.receiverLabel)}</p>` : ''}
+                                        <p style="color:#adadad;font-size:16px;margin:4px 0">${item.number}${receiverBadge}${item.tag == '3' ? ` <span style="font-size:.7rem;color:red">(${t("toast_sms_send_failed")})</span>` : ""}</p>
                                         <p>${contentEl.innerText}</p>
                                         <p style="text-align:right;color:#adadad;margin-top:4px">${date}</p>
                                     </li > `

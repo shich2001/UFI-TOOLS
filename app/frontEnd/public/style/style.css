@@ -437,6 +437,28 @@ input {
   word-wrap: break-word;
 }
 
+.sms-item .sms-receiver {
+  display: inline-block;
+  vertical-align: middle;
+  margin-inline-start: 6px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font: 600 11px/1.4 system-ui, sans-serif;
+  white-space: nowrap;
+  color: #48525d;
+  background: #e8ebef;
+}
+
+.sms-item .sms-receiver[data-slot="1"] {
+  color: #174d73;
+  background: #d9eeff;
+}
+
+.sms-item .sms-receiver[data-slot="2"] {
+  color: #603884;
+  background: #efe4fa;
+}
+
 ::-webkit-scrollbar {
   width: 1px;
 }
