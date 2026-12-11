@@ -624,22 +624,49 @@ function main_func() {
         return true
     }
 
+    let isF50Pro = false
+    const f50Selector = document.querySelector('#SIM_CARD_TYPE_F50PRO')
+    let pendingSimUntil = 0
+
+    function syncF50Slot(slot) {
+        if (!isF50Pro || slot == null || Date.now() < pendingSimUntil) return
+        const value = String(slot)
+        f50Selector.value = Array.from(f50Selector.options).some(option => option.value === value) ? value : ''
+    }
+
+    // F50 Pro reports the recipient as digits and the slot numbers with a leading "+".
+    function normalizeSimNumber(value) {
+        const digits = String(value ?? '').trim().replace(/^\+/, '')
+        return /^\d{7,15}$/.test(digits) && !/^0+$/.test(digits) ? digits : ''
+    }
+
+    function smsReceiverLabel(message, slots) {
+        if (message.tag != '0' && message.tag != '1') return ''
+        const number = normalizeSimNumber(message.local_number)
+        const sim1 = number && number === normalizeSimNumber(slots?.sim_number_0)
+        const sim2 = number && number === normalizeSimNumber(slots?.sim_number_1)
+        const name = sim1 !== sim2 ? t(sim1 ? 'f50_sim1' : 'f50_sim2') : t('sms_sim_unknown')
+        return t('sms_received_on') + ' · ' + name + (number ? ' (••••' + number.slice(-4) + ')' : '')
+    }
+
     let getSms = async () => {
         if (!(await initRequestData())) {
             out()
             return null
         }
         try {
-            let res = await getSmsInfo()
-            if (!res) {
-                // out()
-                createToast(t('client_mgmt_fetch_error') + res.error, 'red')
-                return null
-            }
-            return res.messages ? res.messages : []
+            const [res, slots] = await Promise.all([
+                getSmsInfo(),
+                isF50Pro ? getData(new URLSearchParams({
+                    cmd: 'sim_number_0,sim_number_1', multi_data: '1'
+                })).catch(() => null) : null
+            ])
+            if (!Array.isArray(res?.messages)) throw new Error(res?.error || '')
+            return isF50Pro ? res.messages.map(message => ({
+                ...message, receiverLabel: smsReceiverLabel(message, slots)
+            })) : res.messages
         } catch {
-            // out()
-            createToast(t('client_mgmt_fetch_error') + res.error, 'red')
+            createToast(t('client_mgmt_fetch_error'), 'red')
             return null
         }
     }
@@ -765,7 +792,7 @@ function main_func() {
         } catch (e) {
             res = null
         }
-        if (res && (res.length > 0)) {
+        if (Array.isArray(res)) {
             cachedSmsRes = safeClone(res)
         } else {
             if (isFirstRender == true) {
@@ -775,7 +802,7 @@ function main_func() {
         }
         if (res && (res.length > 0)) {
             //防止重复渲染
-            let ids = res.map(item => item.id).join('')
+            const ids = JSON.stringify(res.map(item => [item.id, item.tag, item.receiverLabel]))
             if (ids === lastRequestSmsIds) return
             lastRequestSmsIds = ids
             const dateStrArr = [t('year'), t('month'), '&nbsp;', ':', ':', '']
@@ -814,6 +841,7 @@ function main_func() {
                                             <svg fill="var(--dark-text-color)" stroke="currentColor"  xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" t="1742373390977" class="icon" viewBox="0 0 1024 1024" version="1.1" p-id="2837" width="16" height="16"><path d="M848 144H608V96a48 48 0 0 0-48-48h-96a48 48 0 0 0-48 48v48H176a48 48 0 0 0-48 48v48h768v-48a48 48 0 0 0-48-48zM176 928a48 48 0 0 0 48 48h576a48 48 0 0 0 48-48V288H176v640z m480-496a48 48 0 1 1 96 0v400a48 48 0 1 1-96 0V432z m-192 0a48 48 0 1 1 96 0v400a48 48 0 1 1-96 0V432z m-192 0a48 48 0 1 1 96 0v400a48 48 0 1 1-96 0V432z" p-id="2838"/></svg>
                                         </div>
                                         <p style="color:#adadad;font-size:16px;margin:4px 0">${item.number}${item.tag == '3' ? ` <span style="font-size:.7rem;color:red">(${t("toast_sms_send_failed")})</span>` : ""}</p>
+                                        ${item.receiverLabel ? `<p class="sms-receiver">${escapeHtml(item.receiverLabel)}</p>` : ''}
                                         <p>${contentEl.innerText}</p>
                                         <p style="text-align:right;color:#adadad;margin-top:4px">${date}</p>
                                     </li > `
@@ -823,6 +851,7 @@ function main_func() {
                 return createToast(t('client_mgmt_fetch_error'), 'red')
                 // out()
             }
+            lastRequestSmsIds = null
             list.innerHTML = ` <li> <h2 style="padding: 30px;text-align:center;">${t('no_sms')}</h2></li >`
         }
         isFirstRender = false
@@ -895,6 +924,7 @@ function main_func() {
             return
         }
         if (res) {
+            syncF50Slot(res.sim_slot)
             if (res.is_reached_data_flow_limit && !data_limit_toast_shown) {
                 createToast(t("data_flow_limit_reached", "pink", 8000))
                 data_limit_toast_shown = true
@@ -3758,20 +3788,15 @@ function main_func() {
     let initSimCardType = async () => {
         let selectEl = document.querySelector('#SIM_CARD_TYPE')
         const { model } = await (await fetch(`${KANO_baseURL}/version_info`, { headers: common_headers })).json()
-        if (model.toLowerCase() == 'v50') {
+        isF50Pro = model?.toUpperCase() === 'MU3356'
+        if (isF50Pro) {
+            selectEl = f50Selector
+        } else if (model?.toLowerCase() === 'v50') {
             selectEl = document.querySelector('#SIM_CARD_TYPE_V50')
         }
 
-        //查询是否支持双卡
-        // const { dual_sim_support } = await getData(new URLSearchParams({
-        //     cmd: 'dual_sim_support'
-        // }))
-        // if (dual_sim_support && dual_sim_support == '0') {
-        //     return
-        // } else {
         selectEl.style.display = ''
-        // }
-        if (!(await initRequestData()) || !selectEl) {
+        if (!(await initRequestData())) {
             selectEl.style.backgroundColor = 'var(--dark-btn-disabled-color)'
             selectEl.disabled = true
             return null
@@ -3781,14 +3806,14 @@ function main_func() {
         let res = await getData(new URLSearchParams({
             cmd: 'sim_slot'
         }))
-        if (!selectEl || !res || res.sim_slot == null || res.sim_slot == undefined) {
+        if (res?.sim_slot == null) {
             return
         }
-        [...selectEl.children].forEach((item) => {
-            if (item.value == res.sim_slot) {
-                item.selected = true
-            }
-        })
+        if (isF50Pro) {
+            syncF50Slot(res.sim_slot)
+        } else if (Array.from(selectEl.options).some(option => option.value == res.sim_slot)) {
+            selectEl.value = res.sim_slot
+        }
         QOSRDPCommand("AT+CGEQOSRDP=1")
     }
     initSimCardType()
@@ -3854,10 +3879,12 @@ function main_func() {
         if (!(await initRequestData()) || !value) {
             return null
         }
+        if (isF50Pro) pendingSimUntil = Date.now() + 15000
         createToast(t('toast_changing'), '#BF723F')
         try {
             const cookie = await login()
             if (!cookie) {
+                pendingSimUntil = 0
                 createToast(t('toast_login_failed_check_network'), 'red')
                 out()
                 return null
@@ -3869,12 +3896,14 @@ function main_func() {
             if (res.result == 'success') {
                 createToast(t('toast_oprate_success'), 'green')
             } else {
+                pendingSimUntil = 0
                 createToast(t('toast_oprate_failed'), 'red')
             }
             await initSimCardType()
             QOSRDPCommand("AT+CGEQOSRDP=1")
         } catch (e) {
-            // createToast(e.message)
+            pendingSimUntil = 0
+            createToast(t('toast_oprate_failed'), 'red')
         }
     }
 
